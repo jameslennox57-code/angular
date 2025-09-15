@@ -851,6 +851,80 @@ describe('bootstrap options migration', () => {
         .withContext(diffText(expectedConfig, actualConfig))
         .toEqual(expectedConfig.replace(/\s+/g, ''));
     });
+
+    it('should migrate createApplication with a call expression config', async () => {
+      const {fs} = await runTsurgeMigration(new BootstrapOptionsMigration(), [
+        ...typeFiles,
+        {
+          name: absoluteFrom('/app/app.config.ts'),
+          contents: `
+          export function getAppConfig() {
+            return {
+              providers: [],
+            };
+          }
+        `,
+        },
+        {
+          name: absoluteFrom('/main.ts'),
+          isProgramRootFile: true,
+          contents: `
+          import { createApplication } from "@angular/core";
+          import { getAppConfig } from './app/app.config';
+
+          createApplication(getAppConfig());
+        `,
+        },
+      ]);
+
+      const actualMain = fs.readFile(absoluteFrom('/main.ts'));
+      const expectedMain = `
+          import { createApplication, provideZoneChangeDetection } from "@angular/core";
+          import { getAppConfig } from './app/app.config';
+
+          createApplication({...getAppConfig(), providers: [provideZoneChangeDetection(), ...getAppConfig().providers]});
+        `;
+      expect(actualMain.replace(/\s+/g, ''))
+        .withContext(diffText(expectedMain, actualMain))
+        .toEqual(expectedMain.replace(/\s+/g, ''));
+    });
+
+    it('should migrate createApplication with a property access config', async () => {
+      const {fs} = await runTsurgeMigration(new BootstrapOptionsMigration(), [
+        ...typeFiles,
+        {
+          name: absoluteFrom('/app/app.config.ts'),
+          contents: `
+          export const config = {
+            app: {
+              providers: [],
+            }
+          };
+        `,
+        },
+        {
+          name: absoluteFrom('/main.ts'),
+          isProgramRootFile: true,
+          contents: `
+          import { createApplication } from "@angular/core";
+          import { config } from './app/app.config';
+
+          createApplication(config.app);
+        `,
+        },
+      ]);
+
+      const actualMain = fs.readFile(absoluteFrom('/main.ts'));
+      const expectedMain = `
+          import { createApplication, provideZoneChangeDetection } from "@angular/core";
+          import { config } from './app/app.config';
+
+          createApplication({...config.app, providers: [provideZoneChangeDetection(), ...config.app.providers]});
+        `;
+      expect(actualMain.replace(/\s+/g, ''))
+        .withContext(diffText(expectedMain, actualMain))
+        .toEqual(expectedMain.replace(/\s+/g, ''));
+    });
   });
 
   describe('bootstrapModule', () => {

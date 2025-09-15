@@ -328,7 +328,11 @@ export class BootstrapOptionsMigration extends TsurgeFunnelMigration<
       if (ts.isObjectLiteralExpression(optionsNode)) {
         optionLiteral = optionsNode;
         addProvidersToBootstrapOption(optionProjectFile, optionLiteral, providerFn, replacements);
-      } else if (ts.isIdentifier(optionsNode)) {
+      } else if (
+        ts.isIdentifier(optionsNode) ||
+        ts.isCallExpression(optionsNode) ||
+        ts.isPropertyAccessExpression(optionsNode)
+      ) {
         // This is tricky case to handle, in G3 we're might not be able to resolve the identifier's value
         // Our best alternative is to assume there is not CD providers set and add the ZoneChangeDetection provider
         // In the cases where it is, we'll just override the zone provider we just set by re-used inthe appConfig providers
