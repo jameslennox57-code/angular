@@ -85,9 +85,18 @@ export class BootstrapOptionsMigration extends TsurgeFunnelMigration<
         platformBrowserDynamicSpecifier,
         platformBrowserSpecifier,
         testBedSpecifier,
+        createApplicationSpecifier,
       } = specifiers;
 
       const typeChecker = info.program.getTypeChecker();
+
+      const isCreateApplicationNode = (node: ts.Node): node is ts.CallExpression => {
+        return (
+          ts.isCallExpression(node) &&
+          createApplicationSpecifier !== null &&
+          isReferenceToImport(typeChecker, node.expression, createApplicationSpecifier)
+        );
+      };
 
       const isBootstrapAppNode = (node: ts.Node): node is ts.CallExpression => {
         return (
@@ -152,6 +161,15 @@ export class BootstrapOptionsMigration extends TsurgeFunnelMigration<
       const walk = (node: ts.Node): void => {
         if (isBootstrapAppNode(node)) {
           this.analyzeBootstrapApplication(
+            node,
+            sourceFile,
+            info,
+            typeChecker,
+            importManager,
+            replacements,
+          );
+        } else if (isCreateApplicationNode(node)) {
+          this.analyzeCreateApplication(
             node,
             sourceFile,
             info,
@@ -278,6 +296,69 @@ export class BootstrapOptionsMigration extends TsurgeFunnelMigration<
         new Replacement(
           currentProjectFile,
           new TextUpdate({position: component.getEnd(), end: component.getEnd(), toInsert: text}),
+        ),
+      );
+    }
+
+    importManager.addImport({
+      exportModuleSpecifier: CORE_PACKAGE,
+      exportSymbolName: 'provideZoneChangeDetection',
+      requestedFile: sourceFile,
+    });
+  }
+
+  private analyzeCreateApplication(
+    node: ts.CallExpression,
+    sourceFile: ts.SourceFile,
+    info: ProgramInfo,
+    typeChecker: ts.TypeChecker,
+    importManager: ImportManager,
+    replacements: Replacement[],
+  ) {
+    const hasExistingChangeDetectionProvider = hasChangeDetectionProvider(node, typeChecker);
+    if (hasExistingChangeDetectionProvider) return;
+
+    const providerFn = 'provideZoneChangeDetection()';
+    const optionsNode = node.arguments[0];
+    const currentProjectFile = projectFile(sourceFile, info);
+
+    if (optionsNode) {
+      let optionProjectFile = currentProjectFile;
+      let optionLiteral: ts.ObjectLiteralExpression | undefined;
+      if (ts.isObjectLiteralExpression(optionsNode)) {
+        optionLiteral = optionsNode;
+        addProvidersToBootstrapOption(optionProjectFile, optionLiteral, providerFn, replacements);
+      } else if (ts.isIdentifier(optionsNode)) {
+        // This is tricky case to handle, in G3 we're might not be able to resolve the identifier's value
+        // Our best alternative is to assume there is not CD providers set and add the ZoneChangeDetection provider
+        // In the cases where it is, we'll just override the zone provider we just set by re-used inthe appConfig providers
+
+        // TODO: Should we insert a TODO to clean this up ?
+        const text = `{...${optionsNode.getText()}, providers: [${providerFn}, ...${optionsNode.getText()}.providers]}`;
+        replacements.push(
+          new Replacement(
+            currentProjectFile,
+            new TextUpdate({
+              position: optionsNode.getStart(),
+              end: optionsNode.getEnd(),
+              toInsert: text,
+            }),
+          ),
+        );
+      } else {
+        throw new Error('unsupported optionsNode: ' + optionsNode.getText());
+      }
+    } else {
+      // No options object, add it.
+      const text = `{providers: [${providerFn}]}`;
+      replacements.push(
+        new Replacement(
+          currentProjectFile,
+          new TextUpdate({
+            position: node.expression.getEnd() + 1,
+            end: node.expression.getEnd() + 1,
+            toInsert: text,
+          }),
         ),
       );
     }
@@ -761,6 +842,16 @@ function hasChangeDetectionProvider(
   let literal: ts.ObjectLiteralExpression | undefined;
   if (ts.isCallExpression(expression)) {
     let optionsNode = expression.arguments[1];
+    if (
+      !optionsNode &&
+      isReferenceToImport(
+        typeChecker,
+        expression.expression,
+        getImportSpecifier(expression.getSourceFile(), '@angular/core', 'createApplication')!,
+      )
+    ) {
+      optionsNode = expression.arguments[0];
+    }
     if (!optionsNode) return false;
 
     if (ts.isIdentifier(optionsNode)) {
@@ -842,6 +933,11 @@ function getObjectLiteralFromIdentifier(
  * Returns null if no relevant specifiers are found.
  */
 function getSpecifiers(sourceFile: ts.SourceFile) {
+  const createApplicationSpecifier = getImportSpecifier(
+    sourceFile,
+    '@angular/core',
+    'createApplication',
+  );
   const bootstrapAppSpecifier = getImportSpecifier(
     sourceFile,
     '@angular/platform-browser',
@@ -860,6 +956,7 @@ function getSpecifiers(sourceFile: ts.SourceFile) {
   const testBedSpecifier = getImportSpecifier(sourceFile, '@angular/core/testing', 'TestBed');
   const ngModuleSpecifier = getImportSpecifier(sourceFile, '@angular/core', 'NgModule');
   if (
+    !createApplicationSpecifier &&
     !bootstrapAppSpecifier &&
     !platformBrowserDynamicSpecifier &&
     !platformBrowserSpecifier &&
@@ -870,6 +967,7 @@ function getSpecifiers(sourceFile: ts.SourceFile) {
   }
 
   return {
+    createApplicationSpecifier,
     bootstrapAppSpecifier,
     platformBrowserDynamicSpecifier,
     platformBrowserSpecifier,

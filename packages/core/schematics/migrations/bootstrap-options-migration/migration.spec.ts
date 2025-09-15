@@ -53,6 +53,7 @@ const coreTypesFile = {
   contents: `
   export declare function provideZoneChangeDetection(options?: any): any;
   export declare function provideZonelessChangeDetection(options?: any): any;
+  export declare function createApplication(options?: any): any;
 
   export declare function NgModule(obj: any): any;
   export declare function Component(obj: any): any;
@@ -746,6 +747,109 @@ describe('bootstrap options migration', () => {
           .withContext(diffText(expected, actual))
           .toEqual(expected.replace(/\s+/g, ''));
       });
+    });
+  });
+
+  describe('createApplication', () => {
+    it('should migrate createApplication with existing options', async () => {
+      const {fs} = await runTsurgeMigration(new BootstrapOptionsMigration(), [
+        ...typeFiles,
+        {
+          name: absoluteFrom('/main.ts'),
+          isProgramRootFile: true,
+          contents: `
+          import { createApplication } from "@angular/core";
+
+          createApplication({providers: []});
+        `,
+        },
+      ]);
+
+      const actual = fs.readFile(absoluteFrom('/main.ts'));
+      const expected = `
+          import { createApplication, provideZoneChangeDetection } from "@angular/core";
+
+          createApplication({providers: [provideZoneChangeDetection(),]});
+        `;
+      expect(actual.replace(/\s+/g, ''))
+        .withContext(diffText(expected, actual))
+        .toEqual(expected.replace(/\s+/g, ''));
+    });
+
+    it('should migrate createApplication without existing options', async () => {
+      const {fs} = await runTsurgeMigration(new BootstrapOptionsMigration(), [
+        ...typeFiles,
+        {
+          name: absoluteFrom('/main.ts'),
+          isProgramRootFile: true,
+          contents: `
+          import { createApplication } from "@angular/core";
+
+          createApplication();
+        `,
+        },
+      ]);
+
+      const actual = fs.readFile(absoluteFrom('/main.ts'));
+      const expected = `
+          import { createApplication, provideZoneChangeDetection } from "@angular/core";
+
+          createApplication({providers: [provideZoneChangeDetection()]});
+        `;
+      expect(actual.replace(/\s+/g, ''))
+        .withContext(diffText(expected, actual))
+        .toEqual(expected.replace(/\s+/g, ''));
+    });
+
+    it('should migrate createApplication without existing options in app.config.ts', async () => {
+      const {fs} = await runTsurgeMigration(new BootstrapOptionsMigration(), [
+        ...typeFiles,
+        {
+          name: absoluteFrom('/app/app.config.ts'),
+          contents: `
+          import { provideZoneChangeDetection } from "@angular/core";
+
+          export const appConfig = {
+            providers: [],
+          };
+        `,
+        },
+        {
+          name: absoluteFrom('/main.ts'),
+          isProgramRootFile: true,
+          contents: `
+          import { createApplication } from "@angular/core";
+          import { appConfig } from './app/app.config';
+
+          createApplication(appConfig);
+        `,
+        },
+      ]);
+
+      const actualMain = fs.readFile(absoluteFrom('/main.ts'));
+      const expectedMain = `
+          import { createApplication, provideZoneChangeDetection } from "@angular/core";
+          import { appConfig } from './app/app.config';
+
+          createApplication({...appConfig, providers: [provideZoneChangeDetection(), ...appConfig.providers]});
+        `;
+      expect(actualMain.replace(/\s+/g, ''))
+        .withContext(diffText(expectedMain, actualMain))
+        .toEqual(expectedMain.replace(/\s+/g, ''));
+
+      // We're not changing that file because it might not be analyzable in G3
+      // So the changes are only applied to the file where the createApplication is called
+      const actualConfig = fs.readFile(absoluteFrom('/app/app.config.ts'));
+      const expectedConfig = `
+          import { provideZoneChangeDetection } from "@angular/core";
+
+          export const appConfig = {
+            providers: [],
+          };
+        `;
+      expect(actualConfig.replace(/\s+/g, ''))
+        .withContext(diffText(expectedConfig, actualConfig))
+        .toEqual(expectedConfig.replace(/\s+/g, ''));
     });
   });
 
